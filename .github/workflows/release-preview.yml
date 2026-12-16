@@ -1,4 +1,4 @@
-name: Build and stage 1.0.0 preview
+name: Build and stage 1.1.0 preview
 on:
   workflow_dispatch:
 permissions:
@@ -29,7 +29,7 @@ jobs:
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=Eng. Hayder Fuad" -CertStoreLocation Cert:\CurrentUser\My -KeyLength 3072 -HashAlgorithm SHA256 -KeyExportPolicy NonExportable
           $exe = 'installer/output/setup.exe'
           $null = Set-AuthenticodeSignature -FilePath $exe -Certificate $cert -HashAlgorithm SHA256
-          [IO.File]::WriteAllText("$pwd/installer/output/H-mobileEdite-public.pem",$cert.ExportCertificatePem())
+          [IO.File]::WriteAllText("$pwd/installer/output/public.pem",$cert.ExportCertificatePem())
           if ((Get-AuthenticodeSignature $exe).SignerCertificate.Thumbprint -ne $cert.Thumbprint) { throw "Invalid signer" }
           Copy-Item installer/publish/H-mobileEdite.exe installer/output/
       - uses: actions/upload-artifact@v4
@@ -77,8 +77,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y osslsigncode
-          osslsigncode verify -CAfile H-mobileEdite-public.pem -in setup.exe
+          osslsigncode verify -CAfile public.pem -in setup.exe
           file H-mobileEdite.exe | grep 'PE32+.*x86-64'
-          sha256sum H-mobileEdite.exe setup.exe H-mobileEdite.apk H-mobileEdite-public.pem > SHA256SUMS.txt
-          test "$(gh release view v1.0.0 --json isDraft --jq .isDraft)" = true
-          gh release upload v1.0.0 setup.exe H-mobileEdite.apk H-mobileEdite.exe H-mobileEdite-public.pem SHA256SUMS.txt
+          sha256sum H-mobileEdite.exe setup.exe H-mobileEdite.apk public.pem > SHA256SUMS.txt
+          test "$(gh release view v1.1.0 --json isDraft --jq .isDraft)" = true
+          gh release upload v1.1.0 setup.exe H-mobileEdite.apk H-mobileEdite.exe public.pem SHA256SUMS.txt
