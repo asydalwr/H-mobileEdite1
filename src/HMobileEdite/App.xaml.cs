@@ -1,1 +1,1 @@
-namespace HMobileEdite; public partial class App:System.Windows.Application{}
+namespace HMobileEdite; public partial class App : System.Windows.Application { }
