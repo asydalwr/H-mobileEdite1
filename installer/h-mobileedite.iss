@@ -1,4 +1,6 @@
 [Setup]
+SetupArchitecture=x64
+ArchitecturesInstallIn64BitMode=x64compatible
 DisableWelcomePage=no
 AppId=H-mobileEdite
 AppName=H-mobileEdite

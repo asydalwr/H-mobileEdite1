@@ -42,3 +42,7 @@ unset KS_PASS
 ```
 
 Run Get-FileHash -Algorithm SHA256 for each final artifact. Test on spare phones before publishing. Verify authorization, denylist, freeze read-back and undo, failed transfers, cancellation, tampered pins, network interruption, storage limits and installer removal. Do not attach signing secrets, original vendor artifacts or build folders to the source repository.
+
+## Validation note
+
+The x64 installer compiled and its Authenticode signature verified with the supplied public certificate as the explicit trust anchor. In the Linux test environment Wine reported only x64 support. Inno Setup 7 requires x86 compatibility as well and aborted before installation. Windows installation and removal remain unverified.
