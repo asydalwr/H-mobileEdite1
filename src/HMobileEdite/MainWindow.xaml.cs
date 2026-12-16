@@ -1,0 +1,265 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Text.RegularExpressions;
+using Microsoft.Win32;
+using HMobileEdite.Core;
+using System.Diagnostics;
+using System.IO.Compression;
+
+namespace HMobileEdite;
+public record Row(string Name,string State="",string Detail="",string Source="");
+public class MainViewModel{
+    public ObservableCollection<Row> Rows {get;}=[];
+    public void Show(IEnumerable<Row> results){
+        Rows.Clear();foreach(var r in results)Rows.Add(r);
+    }
+}
+public partial class MainWindow:Window{
+    readonly MainViewModel vm=new();
+    readonly string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"H-mobileEdite");
+    string Local(string name)=>Path.Combine(root,name);
+    bool ar=true,busy;
+    int tab;
+    string adb="",folder="/sdcard";
+    CancellationTokenSource cancel=new();
+    CancellationToken Token=>cancel.Token;
+    string L(string a,string e)=>ar?a:e;
+    string Serial=>Phones.SelectedItem as string??throw new InvalidOperationException(L("اختر جهازاً مصرحاً","Select an authorized device"));
+    Task<string> Run(params string[] args)=>new Adb(adb,Serial).Run(Token,args);
+    Task<string> Shell(string command)=>Run("shell",command);
+    Ledger Ledger=>new(Local("freeze-ledger.json"));
+    string[] Selected=>Table.SelectedItems.Cast<Row>().Select(r=>r.Name).ToArray();
+    string[] Need()=>Selected.Length>0?Selected:throw new InvalidOperationException(L("حدّد صفاً أولاً","Select a row first"));
+    bool Confirm(string text)=>MessageBox.Show(text,Title,MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes;
+    void Log(string text)=>File.AppendAllText(Local("operations.log"),$"{DateTimeOffset.Now:O} {text.ReplaceLineEndings(" ")}\n");
+    public MainWindow(){
+        InitializeComponent();Directory.CreateDirectory(root);DataContext=vm;
+        ar=!File.Exists(Local("english"));
+        adb=new[]{Local("adb.txt")}.Where(File.Exists).Select(File.ReadAllText)
+            .Concat(new[]{Path.Combine(AppContext.BaseDirectory,"platform-tools","adb.exe"),Local(@"platform-tools\adb.exe")})
+            .Concat((Environment.GetEnvironmentVariable("PATH")??"").Split(';').Where(Path.IsPathFullyQualified).Select(p=>Path.Combine(p,"adb.exe"))).FirstOrDefault(File.Exists)??"";
+        Phones.SelectionChanged+=(_,_)=>{vm.Rows.Clear();Info.Text="";folder="/sdcard";if(!busy&&Phones.SelectedItem!=null)_=Execute("USB",Details);};
+        Search.TextChanged+=(_,_)=>Table.Items.Filter=o=>o.ToString()!.Contains(Search.Text,StringComparison.OrdinalIgnoreCase);
+        Table.SelectionChanged+=(_,_)=>{if(!busy)Status.Text=L("المحدد ","Selected ")+Selected.Length;};
+        Render();Loaded+=async(_,_)=>await Execute("ADB",Connect);
+        Closing+=(_,_)=>cancel.Cancel();
+    }
+    async Task Execute(string name,Func<Task> task){
+        if(busy)return;
+        busy=true;Phones.IsEnabled=Tabs.IsEnabled=Tools.IsEnabled=Table.IsEnabled=false;
+        cancel.Dispose();cancel=new();Status.Text=name+" …";
+        try{Log(name);await task();Status.Text="✓ "+name+"   "+vm.Rows.Count;Log("✓ "+name);}
+        catch(Exception ex){Status.Text=ex is OperationCanceledException?L("توقف","Stopped"):ex.Message;Log("! "+Status.Text);}
+        finally{busy=false;Phones.IsEnabled=Tabs.IsEnabled=Tools.IsEnabled=Table.IsEnabled=true;}
+    }
+    void Button(Panel parent,string label,Action click,bool active=false){
+        var b=new Button{Content=label};if(active)b.Background=new SolidColorBrush(Color.FromRgb(9,117,106));
+        b.Click+=(_,_)=>click();parent.Children.Add(b);
+    }
+    void Tool(string a,string e,Func<Task> action)=>Button(Tools,L(a,e),()=>_=Execute(L(a,e),action));
+    void Render(){
+        FlowDirection=ar?FlowDirection.RightToLeft:FlowDirection.LeftToRight;
+        Header.Children.Clear();Tabs.Children.Clear();Tools.Children.Clear();Search.Clear();vm.Rows.Clear();
+        Search.ToolTip=L("بحث في النتائج","Search results");
+        Button(Header,L("اتصال","Connect"),()=>_=Execute("ADB",Connect));
+        Button(Header,L("الشاشة","Screen"),()=>_=Execute("PNG",Preview));
+        Button(Header,L("إيقاف","Cancel"),()=>cancel.Cancel());
+        Button(Header,L("English","العربية"),()=>{if(busy)return;ar=!ar;if(ar)File.Delete(Local("english"));else File.WriteAllText(Local("english"),"en");Render();});
+        Button(Header,L("حول","About"),()=>MessageBox.Show("H-mobileEdite 1.0.0 • MIT\n© Eng. Hayder Fuad\n+967776797221\nasydalwr@gmail.com\nhttps://github.com/asydalwr"));
+        string[] labels=ar?["التطبيقات وAPK","فحص الإعلانات","نقل الملفات","ملفات الهاتف","الصيانة","الإعدادات والسجل"]:["Apps & APK","Ad scan","Transfer","Phone files","Maintenance","Settings & log"];
+        foreach(var i in Enumerable.Range(0,6))Button(Tabs,labels[i],()=>{tab=i;Render();},tab==i);
+        Table.AutoGeneratingColumn-=Titles;Table.AutoGeneratingColumn+=Titles;
+        foreach(var c in Table.Columns)c.Header=Column(c.SortMemberPath);
+        Status.Text=L("اكتب في الحقل للبحث • استخدم Ctrl لتحديد عدة صفوف","Type to search • Ctrl-click to select multiple rows");
+        if(tab==0){
+            Tool("تحديث","Refresh",Inventory);Tool("تثبيت","Install",Install);Tool("نسخ APK","Backup APK",Backup);
+            Tool("إيقاف إجباري","Force stop",()=>Change("stop"));
+            Tool("عرض قائمة الحظر","Blocklist",()=>{vm.Show(Block().Select(p=>new Row(p)));return Task.CompletedTask;});
+            Tool("استعادة المجمد","Restore ledger",async()=>await Change("enable",Ledger.Frozen(Serial,await User())));
+            Tool("حجب الإنترنت","Block network",Gate);
+        }
+        if(tab==1){
+            Tool("فحص ١٠ ثوان","Scan 10s",()=>Scan(10));Tool("التقاط الآن","Capture now",()=>Scan(0));Tool("فحص ذكي ٦٠ ثانية","Smart scan 60s",()=>Scan(60));
+            Tool("تجمّد الشاشة","Freeze events",()=>Events(false));Tool("مراقبة","Monitor",()=>Events(true));
+            Tool("المشغلات","Launchers",async()=>vm.Show((await Shell("cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.HOME")).Split('\n').Where(s=>s.Contains('/')).Select(s=>new Row(s.Trim().Split('/')[0]))));
+            Tool("إعدادات التطبيق","App info",async()=>await Shell("am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:"+Rules.Package(Need().Single())));
+        }
+        if(tab<=1){
+            foreach(var (a,e,op) in new[]{("تجميد","Freeze","disable-user"),("تفعيل","Enable","enable"),("إلغاء التثبيت","Uninstall","uninstall")})Tool(a,e,()=>Change(op));
+            Tool("إضافة للحظر","Add to blocklist",()=>{File.WriteAllLines(Local("blocklist.txt"),Block().Union(Need().Select(Rules.Package)).ToArray());return Task.CompletedTask;});
+        }
+        if(tab is 2 or 3){
+            Tool("تصفح","Browse",List);Tool("فتح","Open",async()=>{folder=Rules.Remote(Need().Single());await List();});
+            Tool("أعلى","Up",async()=>{if(folder!="/sdcard")folder=folder[..folder.LastIndexOf('/')];await List();});
+            Tool("نسخ للحاسوب","Copy to PC",Pull);Tool("رفع للهاتف","Upload",Push);
+            if(tab==3){
+                Tool("المحذوفات","Trash",async()=>vm.Show((await Shell("find /sdcard/ -type f -iname '.trashed-*'")).Split('\n',StringSplitOptions.RemoveEmptyEntries).Select(p=>new Row(p))));
+                Tool("حذف ملف","Delete file",async()=>{var paths=Need().Select(Rules.Remote).ToArray();if(Confirm(L("حذف نهائي؟","Delete permanently?")+"\n"+string.Join("\n",paths))){foreach(var p in paths)await Shell($"rm -- '{p}'");await List();}});
+            }else{
+                Tool("أرشيف الرسائل والمكالمات","History archive",Archive);
+                Tool("هاتف إلى هاتف","Peer transfer",Gate);
+                Tool("استيراد iPhone","iPhone import",Apple);
+            }
+        }
+        if(tab==4){
+            Tool("تعطيل تحديث سامسونج","Pause Samsung OTA",()=>Change("disable-user",["com.wssyncmldm"]));
+            Tool("استعادة التحديث","Restore OTA",()=>Change("enable",["com.wssyncmldm"]));
+            Tool("ضبط المصنع","Factory reset settings",async()=>{if(Confirm(L("المتابعة في إعدادات الهاتف قد تمسح كل البيانات. فتح الإعدادات؟","Continuing on the phone can erase all data. Open settings?")))await Shell("am start -a android.settings.PRIVACY_SETTINGS");});
+            Tool("اللغة","Language",async()=>await Shell("am start -a android.settings.LOCALE_SETTINGS"));
+            Tool("التخزين","Storage",async()=>await Shell("am start -a android.settings.INTERNAL_STORAGE_SETTINGS"));
+            Tool("إعادة التشغيل","Reboot",async()=>{if(Confirm(L("إعادة تشغيل الجهاز؟","Reboot device?")))await Run("reboot");});
+        }
+        if(tab==5){
+            Tool("اختيار ADB","Choose ADB",async()=>{var d=new OpenFileDialog{Filter="ADB|adb.exe"};if(d.ShowDialog()==true&&Confirm(d.FileName)){adb=d.FileName;File.WriteAllText(Local("adb.txt"),adb);await Connect();}});
+            Tool("السجل","Log",()=>{vm.Show(File.ReadLines(Local("operations.log")).Reverse().Select(x=>new Row(x)));return Task.CompletedTask;});
+            Tool("مسح السجل","Clear log",()=>{if(Confirm(L("مسح السجل؟","Clear log?"))){File.Delete(Local("operations.log"));vm.Rows.Clear();}return Task.CompletedTask;});
+            Tool("المرافق","Companion",Gate);
+            Tool("فحص التحديث","Check release",CheckUpdate);
+        }
+        Tool("تصدير","Export",()=>{var d=new SaveFileDialog{Filter="JSON|*.json"};if(d.ShowDialog()==true)File.WriteAllText(d.FileName,System.Text.Json.JsonSerializer.Serialize(vm.Rows));return Task.CompletedTask;});
+    }
+    string Column(string key)=>key switch{"Name"=>L("الاسم أو المسار","Name or path"),"State"=>L("الحالة","State"),"Detail"=>L("التفاصيل","Details"),_=>L("المصدر","Source")};
+    void Titles(object? s,DataGridAutoGeneratingColumnEventArgs e)=>e.Column.Header=Column(e.PropertyName);
+    Task Gate(){MessageBox.Show(L("يتطلب إصداراً متوافقاً من المرافق وموافقة الهاتف. النقل عبر الحاسوب متاح.","Requires compatible companion and phone consent. PC transfer is available."));return Task.CompletedTask;}
+    string[] Block()=>File.Exists(Local("blocklist.txt"))?File.ReadAllLines(Local("blocklist.txt")).Select(Rules.Package).Distinct().ToArray():[];
+    async Task Connect(){
+        if(!File.Exists(adb))throw new FileNotFoundException(L("اختر adb.exe من الإعدادات بعد تنزيل أدوات Google الرسمية","Select adb.exe in Settings after installing official platform-tools"));
+        var all=Parse.Devices(await new Adb(adb).Run(Token,"devices","-l"));
+        Phones.ItemsSource=all.Where(d=>d.State=="device").Select(d=>d.Serial).ToArray();
+        if(Phones.Items.Count==0){Info.Text=L("وصّل الهاتف ووافق على تصحيح USB","Connect phone and authorize USB debugging")+" "+string.Join(", ",all.Select(d=>d.State));return;}
+        Phones.SelectedIndex=0;await Details();
+    }
+    async Task Details(){
+        var props=await Shell("getprop ro.product.brand; getprop ro.product.model; getprop ro.build.version.release");
+        var level=Regex.Match(await Shell("dumpsys battery"),@"level: (\d+)").Groups[1].Value;
+        Info.Text=props.ReplaceLineEndings("   ")+$"   •   {level}%   •   {Parse.Free(await Shell("df -k /data"))/1073741824d:F1} GiB "+L("متاح","free");
+    }
+    async Task Preview(){
+        string remote="/sdcard/hm"+Guid.NewGuid().ToString("N")+".png",file=Local("preview.png");
+        try{await Shell("screencap -p "+remote);await Run("pull",remote,file);}
+        finally{await new Adb(adb,Serial).Run(CancellationToken.None,"shell","rm "+remote);}
+        var bitmap=new BitmapImage();bitmap.BeginInit();bitmap.CacheOption=BitmapCacheOption.OnLoad;bitmap.CreateOptions=BitmapCreateOptions.IgnoreImageCache;bitmap.UriSource=new Uri(file);bitmap.EndInit();
+        var w=new Window{Owner=this,Height=650,Width=360,Title=Title};
+        var panel=new DockPanel();var b=new Button{Content=L("حفظ","Save")};DockPanel.SetDock(b,Dock.Bottom);panel.Children.Add(b);
+        b.Click+=(_,_)=>{var d=new SaveFileDialog{Filter="PNG|*.png"};if(d.ShowDialog()==true)File.Copy(file,d.FileName,true);};
+        panel.Children.Add(new Image{Source=bitmap});w.Content=panel;w.ShowDialog();File.Delete(file);
+    }
+    async Task<int> User()=>int.Parse(Rules.Check(await Shell("am get-current-user"),"[0-9]+"));
+    async Task<HashSet<string>> Pkgs(int u,string option="")=>Parse.Packages(await Shell($"pm list packages {option} --user {u}"));
+    async Task Inventory(){
+        int u=await User();var disabled=await Pkgs(u,"-d");var system=await Pkgs(u,"-s");
+        vm.Show((await Shell($"pm list packages -i --user {u}")).Split('\n').Where(x=>x.StartsWith("package:",StringComparison.Ordinal)).Order().Select(line=>{
+            var p=Rules.Package(line.Split(' ')[0][8..]);return new Row(p,disabled.Contains(p)?L("مجمد","Frozen"):L("مفعّل","Enabled"),system.Contains(p)?L("نظام","System"):L("مستخدم","User"),line.Split('=').Last());}).ToArray());
+    }
+    async Task Change(string op,string[]? packages=null){
+        var targets=(packages??Need()).Select(Rules.Package).Distinct().ToArray();if(targets.Length==0)return;
+        var u=await User();var before=await Pkgs(u,"-d");var system=await Pkgs(u,"-s");
+        var home=Regex.Match(await Shell($"cmd package resolve-activity --brief --user {u} -a android.intent.action.MAIN -c android.intent.category.HOME"),@"([\w.]+)/").Groups[1].Value;
+        foreach(var p in targets)if(op!="enable")Rules.Protect(p,home=="android"?"":home);
+        string warning=op=="uninstall"?L("قد تفقد بيانات التطبيق نهائياً","App data may be permanently lost"):L("قد تتوقف وظائف النظام","System features may stop working");
+        if(!Confirm(L("أؤكد ملكيتي للجهاز","I own this device")+" "+Serial+"\n"+op+" • "+warning+"\n"+string.Join("\n",targets.Select(p=>p+(system.Contains(p)?" [system]":"")))))throw new OperationCanceledException();
+        foreach(var p in targets){
+            Token.ThrowIfCancellationRequested();Log($"{op} {p} {u}");
+            if(op=="stop"){await Shell($"am force-stop --user {u} {p}");continue;}
+            if(op=="uninstall"){
+                await Shell($"pm uninstall --user {u} {p}");
+                if((await Pkgs(u)).Contains(p))throw new IOException(p);
+                Ledger.Record(Serial,u,p,false);
+            }else{
+                bool freeze=op=="disable-user";
+                if(before.Contains(p)==freeze)continue;
+                if(!(await Pkgs(u)).Contains(p))throw new InvalidDataException(p);
+                await Shell($"pm {op} --user {u} {p}");
+                if((await Pkgs(u,"-d")).Contains(p)!=freeze)throw new IOException(p);
+                Ledger.Record(Serial,u,p,freeze);
+            }
+            Log("✓ "+p);
+        }
+        if(tab==0)await Inventory();else vm.Rows.Clear();
+    }
+    async Task Install(){
+        var d=new OpenFileDialog{Multiselect=true,Filter="Android|*.apk;*.xapk;*.apks"};if(d.ShowDialog()!=true)return;
+        var temp=Directory.CreateTempSubdirectory();
+        try{
+            var files=d.FileNames.SelectMany(f=>f.EndsWith(".apk",StringComparison.OrdinalIgnoreCase)?new[]{f}:Protocol.Extract(f,temp.FullName)).ToArray();
+            if(Confirm(L("تثبيت أو استبدال؟","Install or replace?")+"\n"+string.Join("\n",files)))await Run([files.Length>1?"install-multiple":"install","-r",..files]);
+        }finally{temp.Delete(true);}
+    }
+    async Task Backup(){
+        var paths=Need().Select(Rules.Package).ToArray();var d=new OpenFolderDialog();if(d.ShowDialog()!=true)return;
+        foreach(var p in paths){
+            var dest=Directory.CreateDirectory(Path.Combine(d.FolderName,p+"-"+Guid.NewGuid().ToString("N")));
+            foreach(var line in (await Shell("pm path "+p)).Split('\n').Where(l=>l.StartsWith("package:/",StringComparison.Ordinal))){
+                var path=line[8..].Trim();await Run("pull",path,Path.Combine(dest.FullName,Rules.Relative(Path.GetFileName(path))));
+            }
+        }
+    }
+    async Task Events(bool live){
+        do{vm.Show(Parse.Events(await Run("logcat","-d","-t","500")).Select(e=>new Row(e)));if(live)await Task.Delay(2000,Token);}while(live);
+    }
+    async Task Scan(int duration){
+        if(!Confirm(L("نسجّل أسماء التطبيقات الظاهرة محلياً فقط. النتيجة مؤشر وليست دليلاً. اترك الهاتف دون لمس للفحص القصير.","Foreground names stay local. Scores are indicators only. Leave phone untouched for the short scan.")))return;
+        var samples=new List<string>();var ads=new HashSet<string>();var clock=Stopwatch.StartNew();
+        do{
+            var dump=await Shell("dumpsys activity activities");var p=Parse.Foreground(dump);
+            if(p=="")p=Parse.Foreground(await Shell("dumpsys window windows"));
+            samples.Add(p);
+            if(p!=""&&Regex.IsMatch(dump,Regex.Escape(p)+@"/[\w.$]*(AdActivity|Interstitial)",RegexOptions.IgnoreCase))ads.Add(p);
+            Status.Text=$"{clock.Elapsed.TotalSeconds:F0}/{duration} s • {p}";
+            if(duration>0)await Task.Delay(duration==60?1000:500,Token);
+        }while(clock.Elapsed.TotalSeconds<duration);
+        var access=await Shell("settings get secure enabled_accessibility_services");
+        var admin=await Shell("dumpsys device_policy");
+        var icons=await Shell("cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER");
+        var home=await Shell("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME");
+        var results=new List<(string,Finding)>();
+        foreach(var line in (await Shell("pm list packages -i")).Split('\n').Where(x=>x.StartsWith("package:",StringComparison.Ordinal))){
+            var p=Rules.Package(line.Split(' ')[0][8..]);if(duration==0&&!samples.Contains(p))continue;
+            var installer=line.Split('=').Last().Trim();
+            int visits=samples.Where((x,i)=>x==p&&(i==0||samples[i-1]!=p)).Count();
+            var f=Finding.Evaluate(ar,samples.Contains(p),access.Contains(p+"/"),admin.Contains(p+"/"),null,icons.Contains('/')?!icons.Contains(p+"/"):null,installer=="null"?null:installer,null,duration==60&&!home.Contains(p+"/")?visits:0,duration==60?samples.Count(x=>x==p):0,duration==60&&ads.Contains(p));
+            results.Add((p,f));
+        }
+        vm.Show(results.OrderByDescending(x=>x.Item2.Score).Select(x=>new Row(x.Item1,x.Item2.Score+"/100",x.Item2.Reasons)));
+    }
+    async Task List(){
+        var result=await Shell($"ls -1Ap '{Rules.Remote(folder)}'");
+        vm.Show(result.Split('\n',StringSplitOptions.RemoveEmptyEntries).Select(x=>new Row(folder+"/"+x.TrimEnd('/'),x.EndsWith('/')?L("مجلد","Folder"):Path.GetExtension(x))));
+    }
+    async Task Pull(){
+        var paths=Need().Select(Rules.Remote).ToArray();var d=new OpenFolderDialog();if(d.ShowDialog()!=true)return;
+        var dest=Directory.CreateDirectory(Path.Combine(d.FolderName,"HM-"+Guid.NewGuid().ToString("N")));
+        foreach(var p in paths){Status.Text=p;await Run("pull",p,dest.FullName);Log("✓ "+p);}
+    }
+    async Task Push(){
+        var d=new OpenFileDialog{Multiselect=true};if(d.ShowDialog()!=true)return;
+        if(!Confirm(L("قد تُستبدل الملفات الموجودة","Existing files may be replaced")+"\n"+folder+"\n"+string.Join("\n",d.FileNames)))return;
+        foreach(var p in d.FileNames)await Run("push",p,Rules.Remote(folder+"/"+Path.GetFileName(p)));
+        await List();
+    }
+    Task Archive(){
+        var d=new OpenFileDialog{Filter="History|*.hmhistory"};if(d.ShowDialog()==true){
+            var h=History.Load(d.FileName);
+            Row Summary(string label,HistoryEntry[] entries)=>new(label,entries.Length.ToString(),entries.Length==0?"":$"{entries.Min(e=>e.At):d} – {entries.Max(e=>e.At):d}");
+            vm.Show([Summary("SMS",h.Messages),Summary(L("المكالمات","Calls"),h.Calls)]);
+        }return Task.CompletedTask;
+    }
+    Task Apple(){
+        dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;
+        dynamic? source=shell.BrowseForFolder(0,L("افتح مجلد صور iPhone","Select iPhone media folder"),0,17);
+        var dest=new OpenFolderDialog();
+        if(source!=null&&dest.ShowDialog()==true&&Confirm(L("نسخ إلى ","Copy to ")+dest.FolderName))
+            shell.NameSpace(dest.FolderName).CopyHere(source!.Items(),0);
+        return Task.CompletedTask;
+    }
+    async Task CheckUpdate(){
+        if(!Confirm(L("الاتصال بـ GitHub؟","Contact GitHub?")))return;
+        using var client=new System.Net.Http.HttpClient();client.DefaultRequestHeaders.UserAgent.ParseAdd("H-mobileEdite/1.0.0");
+        var json=await client.GetStringAsync("https://api.github.com/repos/asydalwr/H-mobileEdite/releases/latest",Token);
+        MessageBox.Show(System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(json).GetProperty("tag_name").GetString()!);
+    }
+}
