@@ -4,7 +4,7 @@ Arabic-first Windows x64 Android maintenance utility. **Development build, incom
 
 © Eng. Hayder Fuad — +967776797221 — asydalwr@gmail.com — https://github.com/asydalwr
 
-[العربية](README.ar.md) · [Build and signing](BUILD-WINDOWS.md) · [MIT](LICENSE)
+[Downloads](https://github.com/asydalwr/H-mobileEdite1/releases) · [العربية](README.ar.md) · [Build and signing](BUILD-WINDOWS.md) · [MIT](LICENSE)
 
 ## Getting started
 
@@ -29,4 +29,4 @@ Android 10+, separate APK. Use only on a trusted private network. Select one fil
 - F12–F16 provide basic browsing, upload, download, rename, mkdir, delete, trash search and Windows Shell folder import. No recovery of permanently deleted files. Apple detection and selective media catalogs, full transfer planning, verified backup manifests, retry, restore and contact workflows remain incomplete. Shell copy is asynchronous.
 - F6, F17, F18 and F21 remain gated on desktop. History archive codecs and desktop count/date summaries exist. The companion covers single-file LAN transfer only. QR scanning, resume, cable coordination, VPN, SMS, calls, app migration and other specialized kinds remain open.
 - F19–F20 include OTA controls, official settings shortcuts, language switching, log, export, About and manual update lookup. Advanced maintenance, full settings persistence, complete localization and visual polish remain open.
-- Needs Windows/device verification including WPF layout, installation, ADB, OTA, OEM differences, Apple devices and companion transfer. No release has been published.
+- Needs Windows/device verification including WPF layout, installation, ADB, OTA, OEM differences, Apple devices and companion transfer.

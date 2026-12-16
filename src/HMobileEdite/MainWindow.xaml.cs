@@ -317,8 +317,22 @@ public partial class MainWindow : Window
     {
         if (!Confirm(L("الاتصال بـ GitHub؟", "Contact GitHub?"))) return;
         using var client = new System.Net.Http.HttpClient(); client.DefaultRequestHeaders.UserAgent.ParseAdd("H-mobileEdite/1.0.0");
-        var json = await client.GetStringAsync("https://api.github.com/repos/asydalwr/H-mobileEdite/releases/latest", Token);
-        MessageBox.Show(System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(json).GetProperty("tag_name").GetString()!);
+        using var response = await client.GetAsync("https://api.github.com/repos/asydalwr/H-mobileEdite1/releases?per_page=1", Token);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            MessageBox.Show(L("المستودع خاص أو غير متاح. افتح صفحة الإصدارات بحساب GitHub المخوّل.", "Repository private or unavailable. Open Releases with an authorized GitHub account."));
+            return;
+        }
+        response.EnsureSuccessStatusCode();
+        using var releases = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync(Token));
+        if (releases.RootElement.GetArrayLength() == 0)
+        {
+            MessageBox.Show(L("لا توجد إصدارات منشورة.", "No releases published."));
+            return;
+        }
+        var latest = releases.RootElement[0];
+        var label = latest.GetProperty("prerelease").GetBoolean() ? L("نسخة تجريبية", "Pre-release") : L("إصدار", "Release");
+        MessageBox.Show(label + " " + latest.GetProperty("tag_name").GetString());
     }
     async Task Download()
     {

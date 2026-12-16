@@ -1,5 +1,6 @@
 # H-mobileEdite 1.0.0
 
+[تنزيل الإصدارات](https://github.com/asydalwr/H-mobileEdite1/releases)
 نسخة تطويرية غير مكتملة لإدارة هاتف Android مملوك لك من Windows x64. مجانية بترخيص MIT، بلا اشتراك أو حساب أو تتبع. يعمل الجزء الأساسي محليًا. يقتصر استخدام الشبكة على تنزيل أدوات Google وفحص الإصدارات بطلب المستخدم والنقل المحلي بالمرافق.
 
 © Eng. Hayder Fuad — +967776797221 — asydalwr@gmail.com — https://github.com/asydalwr
