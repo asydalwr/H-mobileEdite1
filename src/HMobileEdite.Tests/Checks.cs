@@ -112,4 +112,14 @@ public class Checks
         var item = new Item("files", "a.txt", 1, 0, Rules.Hash("a"));
         Assert.Throws<InvalidDataException>(() => Protocol.Measure([item,item with {path="A.TXT"}],10));
     }
+    [Fact]
+    public void ComponentEvidenceUsesExactPackageNames()
+    {
+        var seen = Parse.Components("  com.vendor.home/.Home\r\norg.sample.reader/.Assist:net.mail/.Inbox\ncom.vendor.home/.Other");
+        Assert.Equal(3, seen.Count);
+        Assert.Contains("net.mail", seen);
+        Assert.Contains("org.sample.reader", seen);
+        Assert.DoesNotContain("sample.reader", seen);
+        Assert.DoesNotContain("home", seen);
+    }
 }

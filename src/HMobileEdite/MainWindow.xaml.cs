@@ -11,7 +11,7 @@ using System.Diagnostics;
 using System.IO.Compression;
 
 namespace HMobileEdite;
-public record Row(string Name, string State = "", string Detail = "", string Source = "");
+public record Row(string Name, string State = "", string Detail = "", string Source = "", int Band = -1);
 public class MainViewModel
 {
     public ObservableCollection<Row> Rows { get; } = [];
@@ -45,8 +45,14 @@ public partial class MainWindow : Window
         adb = new[] { Local("adb.txt") }.Where(File.Exists).Select(File.ReadAllText)
             .Concat(new[] { Path.Combine(AppContext.BaseDirectory, "platform-tools", "adb.exe"), Local(@"platform-tools\adb.exe") })
             .Concat((Environment.GetEnvironmentVariable("PATH") ?? "").Split(';').Where(Path.IsPathFullyQualified).Select(p => Path.Combine(p, "adb.exe"))).FirstOrDefault(File.Exists) ?? "";
-        Phones.SelectionChanged += (_, _) => { vm.Rows.Clear(); Info.Text = ""; folder = "/sdcard"; if (!busy && Phones.SelectedItem != null) _ = Execute("USB", Details); };
-        Search.TextChanged += (_, _) => Table.Items.Filter = o => o.ToString()!.Contains(Search.Text, StringComparison.OrdinalIgnoreCase);
+        Phones.SelectionChanged += (_, _) => { ClearShot(); vm.Rows.Clear(); Info.Text = ""; folder = "/sdcard"; if (tab == 2) Render(); if (!busy && Phones.SelectedItem != null) _ = Execute("USB", Details); };
+        Search.TextChanged += (_, _) => Filter();
+        Bands.SelectionChanged += (_, _) => Filter();
+        Table.SelectionChanged += (_, _) =>
+        {
+            if (Table.Columns[0].Header is CheckBox all)
+                all.IsChecked = Table.SelectedItems.Count == 0 ? false : Table.SelectedItems.Count == Table.Items.Count ? true : null;
+        };
         Table.SelectionChanged += (_, _) => { if (!busy) Status.Text = L("المحدد ", "Selected ") + Selected.Length; };
         Render(); Loaded += async (_, _) => await Execute("ADB", Connect);
         Closing += (_, _) => cancel.Cancel();
@@ -62,7 +68,7 @@ public partial class MainWindow : Window
     }
     void Button(Panel parent, string label, Action click, bool active = false)
     {
-        var b = new Button { Content = label }; if (active) b.Background = new SolidColorBrush(Color.FromRgb(9, 117, 106));
+        var b = new Button { Content = label }; if (active) { b.Background = new SolidColorBrush(Color.FromRgb(101, 65, 181)); b.Foreground = Brushes.White; }
         b.Click += (_, _) => click(); parent.Children.Add(b);
     }
     void Tool(string a, string e, Func<Task> action) => Button(Tools, L(a, e), () => _ = Execute(L(a, e), action));
@@ -75,12 +81,18 @@ public partial class MainWindow : Window
         Button(Header, L("الشاشة", "Screen"), () => _ = Execute("PNG", Preview));
         Button(Header, L("إيقاف", "Cancel"), () => cancel.Cancel());
         Button(Header, L("English", "العربية"), () => { if (busy) return; ar = !ar; if (ar) File.Delete(Local("english")); else File.WriteAllText(Local("english"), "en"); Render(); });
-        Button(Header, L("حول", "About"), () => MessageBox.Show("H-mobileEdite 1.0.0 • MIT\n© Eng. Hayder Fuad\n+967776797221\nasydalwr@gmail.com\nhttps://github.com/asydalwr"));
+        Button(Header, L("حول", "About"), () => MessageBox.Show("H-mobileEdite 1.1.0 • MIT\n© Eng. Hayder Fuad\n+967776797221\nasydalwr@gmail.com\nhttps://github.com/asydalwr"));
         string[] labels = ar ? ["التطبيقات وAPK", "فحص الإعلانات", "نقل الملفات", "ملفات الهاتف", "الصيانة", "الإعدادات والسجل"] : ["Apps & APK", "Ad scan", "Transfer", "Phone files", "Maintenance", "Settings & log"];
         foreach (var i in Enumerable.Range(0, 6)) Button(Tabs, labels[i], () => { tab = i; Render(); }, tab == i);
-        Table.AutoGeneratingColumn -= Titles; Table.AutoGeneratingColumn += Titles;
-        foreach (var c in Table.Columns) c.Header = Column(c.SortMemberPath);
-        Status.Text = L("اكتب في الحقل للبحث • استخدم Ctrl لتحديد عدة صفوف", "Type to search • Ctrl-click to select multiple rows");
+        ActionTitle.Text = labels[tab];
+        ActivityTitle.Text = L("سجل العمليات", "Activity");
+        SearchTitle.Text = L("بحث", "Search");
+        ClearShot();
+        Bands.Visibility = tab == 1 ? Visibility.Visible : Visibility.Collapsed;
+        Bands.ItemsSource = ar ? new[] { "كل النتائج", "أقل من 20", "منخفض", "متوسط", "مرتفع" } : new[] { "All results", "Below 20", "Low", "Medium", "High" };
+        Bands.SelectedIndex = 0;
+        foreach (var c in Table.Columns.Skip(1)) c.Header = Column(c.SortMemberPath);
+        Status.Text = L("حدّد التطبيقات بمربعات الاختيار. مرّر المؤشر لعرض التفاصيل.", "Select rows using checkboxes. Hover for details.");
         if (tab == 0)
         {
             Tool("تحديد الكل", "Select all", () => { Table.SelectAll(); return Task.CompletedTask; }); Tool("تجميد القائمة", "Freeze blocklist", () => Change("disable-user", Block()));
@@ -94,7 +106,12 @@ public partial class MainWindow : Window
         {
             Tool("فحص ١٠ ثوان", "Scan 10s", () => Scan(10)); Tool("التقاط الآن", "Capture now", () => Scan(0)); Tool("فحص ذكي ٦٠ ثانية", "Smart scan 60s", () => Scan(60));
             Tool("تجمّد الشاشة", "Freeze events", () => Events(false)); Tool("مراقبة", "Monitor", () => Events(true));
-            Tool("المشغلات", "Launchers", async () => vm.Show((await Shell("cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.HOME")).Split('\n').Where(s => s.Contains('/')).Select(s => new Row(s.Trim().Split('/')[0]))));
+            Tool("مراجعة المشغّل", "Review launchers", Launchers);
+            Tool("إعدادات الشاشة الرئيسية", "Home settings", async () => await Shell("am start -a android.settings.HOME_SETTINGS"));
+            Tool("تحديث لقطة الشاشة", "Refresh screenshot", Preview);
+            Tool("إخفاء اللقطة", "Hide screenshot", () => { ClearShot(); return Task.CompletedTask; });
+            Tool("إيقاف إجباري", "Force stop", () => Change("stop"));
+            Tool("استعادة المجمد", "Restore frozen", async () => await Change("enable", Ledger.Frozen(Serial, await User())));
             Tool("إعدادات التطبيق", "App info", async () => await Shell("am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:" + Rules.Package(Need().Single())));
         }
         if (tab <= 1)
@@ -117,7 +134,29 @@ public partial class MainWindow : Window
             else
             {
                 Tool("أرشيف الرسائل والمكالمات", "History archive", Archive);
-                Tool("هاتف إلى هاتف", "Peer transfer", Gate);
+                var destination = new ComboBox { Margin = new Thickness(4), Padding = new Thickness(5),
+                    FlowDirection = FlowDirection.LeftToRight };
+                void RefreshTargets()
+                {
+                    destination.ItemsSource = Phones.Items.Cast<string>().Where(item => item != (Phones.SelectedItem as string)).ToArray();
+                    if (destination.Items.Count == 1) destination.SelectedIndex = 0;
+                }
+                RefreshTargets();
+                destination.DropDownOpened += (_, _) => { if (destination.SelectedItem == null) RefreshTargets(); };
+                Tools.Children.Add(new TextBlock { Text = L("الهاتف المستلم عبر USB", "USB destination"), Margin = new Thickness(6) });
+                Tools.Children.Add(destination);
+                Tool("نسخ الملفات المحددة بالكابل", "Copy selected files via USB", async () =>
+                {
+                    var selection = Need().Select(Rules.Remote).ToArray();
+                    if (destination.SelectedItem is not string target || target == Serial || !Phones.Items.Contains(target))
+                        throw new InvalidOperationException(L("اختر هاتفاً آخر متصلاً", "Choose another connected phone"));
+                    if (!Confirm(L("نسخ عبر الحاسوب إلى مجلد جديد في التنزيلات؟", "Copy via this PC to a new Downloads folder?") +
+                        "\n" + Serial + " → " + target + "\n" + string.Join("\n", selection))) throw new OperationCanceledException();
+                    string folderName = await CableTransfer.Copy(new Adb(adb,Serial), new Adb(adb,target),
+                        selection, text => Status.Text = text, Token);
+                    Log("✓ " + folderName);
+                    MessageBox.Show(folderName);
+                });
                 Tool("استيراد iPhone", "iPhone import", Apple);
             }
         }
@@ -135,14 +174,14 @@ public partial class MainWindow : Window
             Tool("تنزيل من Google", "Download from Google", Download);
             Tool("اختيار ADB", "Choose ADB", async () => { var d = new OpenFileDialog { Filter = "ADB|adb.exe" }; if (d.ShowDialog() == true && Confirm(d.FileName)) { adb = d.FileName; File.WriteAllText(Local("adb.txt"), adb); await Connect(); } });
             Tool("السجل", "Log", () => { vm.Show(File.ReadLines(Local("operations.jsonl")).Reverse().Select(x => new Row(x))); return Task.CompletedTask; });
-            Tool("مسح السجل", "Clear log", () => { if (Confirm(L("مسح السجل؟", "Clear log?"))) { File.Delete(Local("operations.jsonl")); vm.Rows.Clear(); } return Task.CompletedTask; });
+            Tool("مسح السجل", "Clear log", () => { if (Confirm(L("مسح السجل؟", "Clear log?"))) { File.Delete(Local("operations.jsonl")); ActivityFeed.Children.Clear(); vm.Rows.Clear(); } return Task.CompletedTask; });
             Tool("المرافق", "Companion", Gate);
             Tool("فحص التحديث", "Check release", CheckUpdate);
         }
         Tool("تصدير", "Export", () => { var d = new SaveFileDialog { Filter = "JSON|*.json" }; if (d.ShowDialog() == true) File.WriteAllText(d.FileName, System.Text.Json.JsonSerializer.Serialize(vm.Rows)); return Task.CompletedTask; });
     }
     string Column(string key) => key switch { "Name" => L("الاسم أو المسار", "Name or path"), "State" => L("الحالة", "State"), "Detail" => L("التفاصيل", "Details"), _ => L("المصدر", "Source") };
-    void Titles(object? s, DataGridAutoGeneratingColumnEventArgs e) => e.Column.Header = Column(e.PropertyName);
+
     Task Gate() { MessageBox.Show(L("يتطلب إصداراً متوافقاً من المرافق وموافقة الهاتف. النقل عبر الحاسوب متاح.", "Requires compatible companion and phone consent. PC transfer is available.")); throw new OperationCanceledException(); }
     string[] Block() => File.Exists(Local("blocklist.txt")) ? File.ReadAllLines(Local("blocklist.txt")).Select(Rules.Package).Distinct().ToArray() : [];
     async Task Connect()
@@ -150,6 +189,7 @@ public partial class MainWindow : Window
         if (!File.Exists(adb)) { tab = 5; Render(); throw new FileNotFoundException(L("اختر adb.exe من الإعدادات بعد تنزيل أدوات Google الرسمية", "Select adb.exe in Settings after installing official platform-tools")); }
         var all = Parse.Devices(await new Adb(adb).Run(Token, "devices", "-l"));
         Phones.ItemsSource = all.Where(d => d.State == "device").Select(d => d.Serial).ToArray();
+        if (tab == 2) Render();
         if (Phones.Items.Count == 0) { Info.Text = L("وصّل الهاتف ووافق على تصحيح USB", "Connect phone and authorize USB debugging") + " " + string.Join(", ", all.Select(d => d.State)); return; }
         if (Phones.Items.Count == 1) { Phones.SelectedIndex = 0; await Details(); } else Info.Text = L("اختر جهازاً", "Choose device");
     }
@@ -165,6 +205,14 @@ public partial class MainWindow : Window
         try { await Shell("screencap -p " + remote); await Run("pull", remote, file); }
         finally { await new Adb(adb, Serial).Run(CancellationToken.None, "shell", "rm " + remote); }
         var bitmap = new BitmapImage(); bitmap.BeginInit(); bitmap.CacheOption = BitmapCacheOption.OnLoad; bitmap.CreateOptions = BitmapCreateOptions.IgnoreImageCache; bitmap.UriSource = new Uri(file); bitmap.EndInit();
+        if (tab == 1)
+        {
+            Shot.Source = bitmap;
+            PreviewTime.Text = L("لقطة ", "Snapshot ") + DateTime.Now.ToString("HH:mm:ss");
+            PreviewBox.Visibility = Visibility.Visible;
+            File.Delete(file);
+            return;
+        }
         var w = new Window { Owner = this, Height = 650, Width = 360, Title = Title };
         var panel = new DockPanel(); var b = new Button { Content = L("حفظ", "Save") }; DockPanel.SetDock(b, Dock.Bottom); panel.Children.Add(b);
         b.Click += (_, _) => { var d = new SaveFileDialog { Filter = "PNG|*.png" }; if (d.ShowDialog() == true) File.Copy(file, d.FileName, true); };
@@ -236,6 +284,7 @@ public partial class MainWindow : Window
     }
     async Task Events(bool live)
     {
+        Bands.SelectedIndex = 0;
         do { vm.Show(Parse.Events(await Run("logcat", "-d", "-t", "500")).Select(e => new Row(e))); if (live) await Task.Delay(2000, Token); } while (live);
     }
     async Task Scan(int duration)
@@ -255,6 +304,11 @@ public partial class MainWindow : Window
         var admin = await Shell("dumpsys device_policy");
         var icons = await Shell("cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER");
         var home = await Shell("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME");
+        var accessible = Parse.Components(access);
+        var admins = Parse.Components(admin);
+        var visible = Parse.Components(icons);
+        var launchers = Parse.Components(home);
+        Bands.SelectedIndex = 0;
         var results = new List<(string, Finding)>();
         var overlays = await Shell("cmd appops query-op SYSTEM_ALERT_WINDOW allow");
         var allowed = overlays.Split('\n').Select(x => x.Trim()).ToHashSet();
@@ -271,10 +325,10 @@ public partial class MainWindow : Window
             var p = Rules.Package(line.Split(' ')[0][8..]); if (duration == 0 && !samples.Contains(p)) continue;
             var installer = line.Split('=').Last().Trim();
             int visits = samples.Where((x, i) => x == p && (i == 0 || samples[i - 1] != p)).Count();
-            var f = Finding.Evaluate(ar, samples.Contains(p), access.Contains(p + "/"), admin.Contains(p + "/"), overlays.Contains("Error") ? null : allowed.Contains(p), icons.Contains('/') ? !icons.Contains(p + "/") : null, installer == "null" ? null : installer, dates.TryGetValue(p, out var dt) ? dt >= DateTime.Now.AddDays(-7) : null, duration == 60 && !home.Contains(p + "/") ? visits : 0, duration == 60 ? samples.Count(x => x == p) : 0, duration == 60 && ads.Contains(p));
+            var f = Finding.Evaluate(ar, samples.Contains(p), accessible.Contains(p), admins.Contains(p), overlays.Contains("Error") ? null : allowed.Contains(p), visible.Count > 0 ? !visible.Contains(p) : null, installer == "null" ? null : installer, dates.TryGetValue(p, out var dt) ? dt >= DateTime.Now.AddDays(-7) : null, duration == 60 && !launchers.Contains(p) ? visits : 0, duration == 60 ? samples.Count(x => x == p) : 0, duration == 60 && ads.Contains(p));
             results.Add((p, f));
         }
-        vm.Show(results.OrderByDescending(x => x.Item2.Score).Select(x => new Row(x.Item1, x.Item2.Score + "/100", x.Item2.Reasons)));
+        vm.Show(results.OrderByDescending(x => x.Item2.Score).Select(x => new Row(x.Item1, x.Item2.Score + "/100", x.Item2.Reasons, "", x.Item2.Band)));
     }
     async Task List()
     {
@@ -316,7 +370,7 @@ public partial class MainWindow : Window
     async Task CheckUpdate()
     {
         if (!Confirm(L("الاتصال بـ GitHub؟", "Contact GitHub?"))) return;
-        using var client = new System.Net.Http.HttpClient(); client.DefaultRequestHeaders.UserAgent.ParseAdd("H-mobileEdite/1.0.0");
+        using var client = new System.Net.Http.HttpClient(); client.DefaultRequestHeaders.UserAgent.ParseAdd("H-mobileEdite/1.1.0");
         using var response = await client.GetAsync("https://api.github.com/repos/asydalwr/H-mobileEdite1/releases?per_page=1", Token);
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
@@ -365,12 +419,18 @@ public partial class MainWindow : Window
     void Log(string text)
     {
         var file = Local("operations.jsonl");
+        if (Phones.SelectedItem is string activeSerial) text = text.Replace(activeSerial, "***");
+        var card = new TextBlock { Text = DateTime.Now.ToString("HH:mm:ss") + "\n" + text,
+            Padding = new Thickness(9), Margin = new Thickness(0,0,0,6), TextWrapping = TextWrapping.Wrap,
+            Background = new SolidColorBrush(text.StartsWith('!') ? Color.FromRgb(255,235,237) :
+                text.StartsWith('✓') ? Color.FromRgb(226,246,240) : Color.FromRgb(244,242,250)) };
+        ActivityFeed.Children.Insert(0, card);
+        if (ActivityFeed.Children.Count > 80) ActivityFeed.Children.RemoveAt(80);
         if (File.Exists(file) && new FileInfo(file).Length >= 5242880)
         {
             for (int i = 2; i > 0; i--) if (File.Exists(file + "." + i)) File.Move(file + "." + i, file + "." + (i + 1), true);
             File.Move(file, file + ".1", true);
         }
-        if (Phones.SelectedItem is string serial) text = text.Replace(serial, "***");
         File.AppendAllText(file, System.Text.Json.JsonSerializer.Serialize(new { at = DateTimeOffset.UtcNow, text }) + "\n");
     }
     async Task Ota(bool restore)
@@ -400,5 +460,44 @@ public partial class MainWindow : Window
         if (restore) File.Delete(file);
         vm.Show([new Row(key,target)]);
         if (!samsung) await Shell("am start -a android.settings.SYSTEM_UPDATE_SETTINGS");
+    }
+    void ClearShot()
+    {
+        Shot.Source = null;
+        PreviewBox.Visibility = Visibility.Collapsed;
+    }
+
+    void Filter()
+    {
+        Table.Items.Filter = value => value is Row row &&
+            (Bands.SelectedIndex <= 0 || row.Band == Bands.SelectedIndex - 1) &&
+            string.Join(" ", row.Name, row.State, row.Detail, row.Source).Contains(Search.Text.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    void ToggleAll(object sender, RoutedEventArgs e)
+    {
+        if (((CheckBox)sender).IsChecked == true) Table.SelectAll();
+        else Table.UnselectAll();
+    }
+
+    void ToggleRow(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (((CheckBox)sender).DataContext is not Row row) return;
+        e.Handled = true;
+        if (Table.SelectedItems.Contains(row)) Table.SelectedItems.Remove(row);
+        else Table.SelectedItems.Add(row);
+    }
+
+    async Task Launchers()
+    {
+        int user = await User();
+        string intent = $"--brief --user {user} -a android.intent.action.MAIN -c android.intent.category.HOME";
+        string active = await Shell("cmd package resolve-activity " + intent);
+        string candidates = await Shell("cmd package query-activities " + intent);
+        var system = await Pkgs(user, "-s");
+        Bands.SelectedIndex = 0;
+        vm.Show(Parse.Components(candidates).Select(p => new Row(p,
+            Parse.Components(active).Contains(p) ? L("الحالي", "Current") : "",
+            system.Contains(p) ? L("مشغّل نظام", "System launcher") : L("مشغّل مستخدم", "User launcher"))));
     }
 }

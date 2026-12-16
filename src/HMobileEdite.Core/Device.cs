@@ -36,6 +36,7 @@ public static class Parse
 {
     public static Device[] Devices(string s) => Regex.Matches(s, @"(?m)^([\w.:-]+)\s+(device|unauthorized|offline|recovery|sideload)\b").Select(m => new Device(m.Groups[1].Value, m.Groups[2].Value)).ToArray();
     public static HashSet<string> Packages(string s) => Regex.Matches(s, @"(?m)^package:([\w.]+)(?=\s|$)").Select(m => Rules.Package(m.Groups[1].Value)).ToHashSet();
+    public static HashSet<string> Components(string dump) => Regex.Matches(dump, @"(?<![\w.])([A-Za-z][\w.]*)/[.\w$]+").Select(m => m.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
     public static string Foreground(string s) => Regex.Match(s, @"(?:mCurrentFocus|topResumedActivity|mResumedActivity).*?([\w.]+)/([\w.$]+)").Groups[1].Value;
     public static string[] Events(string s) => s.Split('\n').Where(l => Regex.IsMatch(l, "ANR in|Input dispatching timed out|InputDispatcher.*(channel|dropped|blocked)|ActivityTaskManager.*START ", RegexOptions.IgnoreCase)).ToArray();
     public static long Free(string df) => checked(long.Parse(Regex.Match(df, @"(?m)^\S+\s+\d+\s+\d+\s+(\d+)\s+\d+%").Groups[1].Value) * 1024);

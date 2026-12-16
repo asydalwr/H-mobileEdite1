@@ -1,4 +1,4 @@
-# H-mobileEdite 1.0.0
+# H-mobileEdite 1.1.0 preview
 
 Arabic-first Windows x64 Android maintenance utility. **Development build, incomplete.** Use a spare owned test phone with a backup. No subscription, account, telemetry, licence server or embedded ADB. Core workflows are local. Network access is used for user-initiated platform-tools download, GitHub release checks and companion LAN transfers.
 
@@ -20,13 +20,17 @@ Local files under %APPDATA%\H-mobileEdite include the ledger, blocklist, prefere
 
 ## Companion
 
-Android 10+, separate APK. Use only on a trusted private network. Select one file on the sender, transfer the complete HM1 payload directly to the receiving phone through a trusted channel and enter the six digits separately. Confirm filename and size. Keep both apps open. The receiver writes to Downloads after SHA-256 verification. The sender uses an ephemeral Android Keystore key, TLS 1.3 and port 29117. Pairing expires after five minutes. Do not accept pairing data supplied by a third party.
+Android 10+, separate APK. Use only on a trusted private network. Select up to 100 files on the sender, transfer the complete HM1 payload directly to the receiving phone through a trusted channel and enter the six digits separately. Confirm filename and size. Keep both apps open. The receiver writes to Downloads after SHA-256 verification. The sender uses an ephemeral Android Keystore key, TLS 1.3 and port 29117. Pairing expires after five minutes. Do not accept pairing data supplied by a third party.
 
 ## Scope and verification gaps
 
 - F1–F5 include manual refresh, screenshot, package inventory, blocklist, ledger, package actions, split APK installation and APK pull. Automatic discovery, labels and icon resource decoding, rich filters and robust bundle metadata handling remain incomplete.
 - F7–F11 offer scored scans, current foreground capture, launcher queries and recent log monitoring. Guided baseline comparisons, precise event correlation, incremental monitoring, complete repair reports and tunable patterns remain open.
 - F12–F16 provide basic browsing, upload, download, rename, mkdir, delete, trash search and Windows Shell folder import. No recovery of permanently deleted files. Apple detection and selective media catalogs, full transfer planning, verified backup manifests, retry, restore and contact workflows remain incomplete. Shell copy is asynchronous.
-- F6, F17, F18 and F21 remain gated on desktop. History archive codecs and desktop count/date summaries exist. The companion covers single-file LAN transfer only. QR scanning, resume, cable coordination, VPN, SMS, calls, app migration and other specialized kinds remain open.
+- F6, F17, F18 and F21 remain gated on desktop. History archive codecs and desktop count/date summaries exist. The companion supports batches of up to 100 files on a trusted LAN. QR scanning, resume, companion cable coordination, VPN, SMS, calls, app migration and other specialized kinds remain open.
 - F19–F20 include OTA controls, official settings shortcuts, language switching, log, export, About and manual update lookup. Advanced maintenance, full settings persistence, complete localization and visual polish remain open.
 - Needs Windows/device verification including WPF layout, installation, ADB, OTA, OEM differences, Apple devices and companion transfer.
+
+## USB file copy preview
+
+Connect and authorize two Android devices. In Transfer, browse the source selected in the header, select individual files and choose a different USB destination. Review the direction and confirm. Files pass through temporary PC storage into a fresh Download subdirectory. Both Android devices need sha256sum and stat support. A failed verification or interruption can leave a .partial file on the receiver. Completed files are retained. This preview uses test signing keys distinct from the published APK.
