@@ -8,3 +8,9 @@ obj/
 *.apk
 *.exe
 *.keystore
+
+*.p12
+*.pem
+*.idsig
+installer/output/
+installer/publish/
